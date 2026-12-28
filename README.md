@@ -115,3 +115,8 @@ If Nautilus stops, OIP drops every output within 1 s: the drive coasts down, sto
 **About simulation speed.** Communication lag is multiplied by it. The round trip is about 50 ms, which is half a second to a
 process running at 10x. The normal tuning doesn't notice. The deliberately bad tuning of lesson 3 does, so that lesson
 runs at 5x. Nautilus exchanges I/O on its main task's scan, so keep that task at 20 ms.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The Open Industry Project parts in `oip/parts/` carry their own MIT notice; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
