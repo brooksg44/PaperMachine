@@ -7,6 +7,10 @@ built for learning how basis weight and moisture are controlled.
 
 The process, the control scheme and the tuning are those of *Interactive Control Engineering*, volume 6, chapter 3.
 
+![The operator screen: trends of basis weight, moisture, valves and dryer pressure, with the grade, loop tuning and gauge settings](docs/operator_screen.png)
+
+The operator screen during lesson 5: the weight setpoint goes from 80 to 88 g/m² with the decoupler on, at 10x speed.
+
 ## The machine
 
 ```text
