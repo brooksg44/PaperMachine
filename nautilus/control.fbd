@@ -1,0 +1,92 @@
+PROGRAM Control
+(* The four loops of the paper machine (chapter 3, figure 3.6).
+
+   Two of them can only see the sheet through QT-401, a gauge that averages one pass across the sheet, posts the
+   average and holds it until the next pass:
+     WIC-401  basis weight  ->  NCV-101 thick stock valve
+     MIC-401  moisture      ->  setpoint of PIC-301
+   They run once per posted pass and hold in between. Run continuously on a held reading they would integrate the
+   same old error forty times over.
+
+   The other two run every 0.5 s:
+     PIC-301  dryer group steam pressure  ->  SCV-301 steam valve
+     SIC-401  production, t/h             ->  machine speed
+
+   Each quality handle moves both qualities, because the gauge weighs the water with the fiber. The decoupler in
+   QualityOutputs (lib/qcs.st) tells each handle what the other one is about to do. *)
+FBD
+  NETWORK 'When to run: a new pass, and the 0.5 s tick'
+  clk : ScanClock(COUNT := QT401_ScanCount, DT := ControlDtS, SCALE := Sim_Speed, PERIOD := QT401_ScanPeriod)
+
+  NETWORK 'Which loops are in automatic'
+  // a preset (LineUpActive) and a change of structure (out.REBASE) both hold every loop out for a moment
+  loopsOn = AND(QcsPermissive, QcsAuto, NOT LineUpActive)
+  pressOk = AND(loopsOn, PIC_Auto)
+  WIC_Active := AND(loopsOn, WIC_Auto, NOT SwapPairing)
+  MIC_Active := AND(pressOk, MIC_Auto, NOT SwapPairing)
+  WICS_Active := AND(pressOk, WIC_Auto, SwapPairing)
+  MICS_Active := AND(loopsOn, MIC_Auto, SwapPairing)
+
+  NETWORK 'WIC-401: basis weight to the thick stock valve'
+  wic : EventPI(AUTO := AND(WIC_Active, NOT out.REBASE), EXEC := clk.NEWPASS, PV := QT401_BasisWeight, SP := WeightSP,
+                KC := WIC_Kc, TI := WIC_Ti, DT := clk.PASS_DT, TRACK := out.TRACK_B,
+                CV_MIN := 15.0, CV_MAX := 95.0, DIRECT := FALSE)
+
+  NETWORK 'MIC-401: moisture to the dryer pressure setpoint'
+  // direct acting: a sheet wetter than its setpoint asks for more steam
+  mic : EventPI(AUTO := AND(MIC_Active, NOT out.REBASE), EXEC := clk.NEWPASS, PV := QT401_Moisture, SP := MoistSP,
+                KC := MIC_Kc, TI := MIC_Ti, DT := clk.PASS_DT, TRACK := out.TRACK_M,
+                CV_MIN := 60.0, CV_MAX := 480.0, DIRECT := TRUE)
+
+  NETWORK 'The swapped pairing, for lesson 6: weight on the steam'
+  wicS : EventPI(AUTO := AND(WICS_Active, NOT out.REBASE), EXEC := clk.NEWPASS, PV := QT401_BasisWeight, SP := WeightSP,
+                 KC := WICS_Kc, TI := WICS_Ti, DT := clk.PASS_DT, TRACK := out.TRACK_M,
+                 CV_MIN := 60.0, CV_MAX := 480.0, DIRECT := TRUE)
+
+  NETWORK 'The swapped pairing, for lesson 6: moisture on the stock'
+  micS : EventPI(AUTO := AND(MICS_Active, NOT out.REBASE), EXEC := clk.NEWPASS, PV := QT401_Moisture, SP := MoistSP,
+                 KC := MICS_Kc, TI := MICS_Ti, DT := clk.PASS_DT, TRACK := out.TRACK_B,
+                 CV_MIN := 15.0, CV_MAX := 95.0, DIRECT := FALSE)
+
+  NETWORK 'Decoupler and manual stations'
+  cB = SEL(SwapPairing, wic.CV, micS.CV)
+  cM = SEL(SwapPairing, mic.CV, wicS.CV)
+  StockAuto := OR(WIC_Active, MICS_Active)
+  PressAuto := OR(MIC_Active, WICS_Active)
+  out : QualityOutputs(STOCK_AUTO := StockAuto, PRESS_AUTO := PressAuto, CB := cB, CM := cM,
+                       STOCK_MAN := StockManual, PRESS_MAN := PressManual,
+                       DECOUPLE := Decouple, SWAPPED := SwapPairing, D12 := D12, D21 := D21,
+                       REF_STOCK := RefStock, REF_PRESS := RefPress, PRESET := LineUpActive)
+  StockCmd := out.STOCK
+  PressSP := out.PRESS
+  NCV101_Cmd := SEL(P101_StockPumpCmd, 0.0, StockCmd)
+
+  NETWORK 'PIC-301: dryer group pressure to the steam valve'
+  // behind a closed block valve the output waits at 0, so opening it cannot slam steam into cold cylinders
+  picOn = AND(PIC_Auto, XV301_SteamOpenCmd, NOT LineUpActive)
+  pic : EventPI(AUTO := picOn, EXEC := clk.REGTICK, PV := PT301_Dryer, SP := PressSP,
+                KC := PIC_Kc, TI := PIC_Ti, DT := clk.REG_DT, TRACK := SEL(XV301_SteamOpenCmd, 0.0, SteamManual),
+                CV_MIN := 0.0, CV_MAX := 100.0, DIRECT := FALSE)
+  SCV301_Cmd := pic.CV
+
+  NETWORK 'Production, as a mill computer figures it: posted weight, live speed and trim (3.33)'
+  tonnesPerH = DIV(MUL(QT401_BasisWeight, ST401_Speed, TrimWidth, 60.0), 1000000.0)
+  Production := MUL(tonnesPerH, DIV(ZT403_ThreadPct, 100.0))
+
+  NETWORK 'SIC-401: production to the machine speed'
+  // speed changes tonnage only while WIC-401 holds the weight, so this loop needs WIC-401 and a full web;
+  // without them it holds the last speed
+  SIC_Active := AND(ProdAuto, WIC_Active, ZS403_Threaded)
+  sicTrack = SEL(OR(LineUpActive, NOT ProdAuto, NOT QcsPermissive), SpeedCmd, SpeedManual)
+  sic : EventPI(AUTO := SIC_Active, EXEC := clk.REGTICK, PV := Production, SP := ProdSP,
+                KC := SIC_Kc, TI := SIC_Ti, DT := clk.REG_DT, TRACK := sicTrack,
+                CV_MIN := 400.0, CV_MAX := 1250.0, DIRECT := FALSE)
+  SpeedCmd := sic.CV
+  SC401_SpeedRef := SEL(M401_DriveRunCmd, 0.0, SpeedCmd)
+
+  NETWORK 'What the gauge costs: effective dead time = transport + one whole pass (3.23)'
+  sheetSpeed = MAX(DIV(ST401_Speed, 60.0), 1.0)
+  DeadTimeWeight := ADD(DIV(178.0, sheetSpeed), QT401_ScanPeriod)
+  DeadTimeMoist := ADD(DIV(32.0, sheetSpeed), QT401_ScanPeriod)
+END_FBD
+END_PROGRAM

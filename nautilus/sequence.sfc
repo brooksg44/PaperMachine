@@ -1,0 +1,93 @@
+PROGRAM Sequence
+(* Start, thread, run, and recover from a sheet break. The chart only ASKS (..._Req); protection.ld decides.
+
+   START runs the drive, the stock pump and the steam, waits for speed, pressure and stock to settle, and threads
+   the web by itself. After a break the machine keeps running with nothing on the dryers, the quality loops hold
+   their last outputs, and THREAD brings the web back.
+
+   LineUp skips the start-up: the simulated machine jumps to the design line-up, already making paper. *)
+VAR
+    settleS : REAL;   (* process seconds with speed and pressure both good *)
+END_VAR
+VAR CONSTANT
+    STEP_STOPPED : INT := 0;
+    STEP_STARTING : INT := 1;
+    STEP_THREADING : INT := 2;
+    STEP_MAKING_PAPER : INT := 3;
+    STEP_SHEET_BREAK : INT := 4;
+END_VAR
+SFC
+  INITIAL_STEP Stopped:
+    N  SetStopped;
+  END_STEP
+
+  STEP Starting:
+    N  RunReq;
+    N  Settle;
+    N  SetStarting;
+  END_STEP
+
+  STEP Threading:
+    N  RunReq;
+    N  ThreadReq;
+    N  SetThreading;
+  END_STEP
+
+  STEP MakingPaper:
+    N  RunReq;
+    N  SetMakingPaper;
+  END_STEP
+
+  STEP SheetBreak:
+    N  RunReq;
+    N  SetSheetBreak;
+  END_STEP
+
+  TRANSITION t_start FROM Stopped TO Starting := Cmd_Start AND NOT MachineTrip;
+  END_TRANSITION
+  TRANSITION t_lineup FROM Stopped TO MakingPaper := LineUpActive AND NOT MachineTrip;
+  END_TRANSITION
+
+  (* a stop or a trip wins over everything else, so it is declared first out of every step *)
+  TRANSITION t_stop1 FROM Starting TO Stopped := Cmd_Stop OR MachineTrip;
+  END_TRANSITION
+  TRANSITION t_lineup1 FROM Starting TO MakingPaper := LineUpActive;
+  END_TRANSITION
+  TRANSITION t_ready FROM Starting TO Threading := settleS >= SettleTimeSP;
+  END_TRANSITION
+
+  TRANSITION t_stop2 FROM Threading TO Stopped := Cmd_Stop OR MachineTrip;
+  END_TRANSITION
+  TRANSITION t_lineup2 FROM Threading TO MakingPaper := LineUpActive;
+  END_TRANSITION
+  TRANSITION t_threaded FROM Threading TO MakingPaper := ZS403_Threaded;
+  END_TRANSITION
+
+  TRANSITION t_stop3 FROM MakingPaper TO Stopped := Cmd_Stop OR MachineTrip;
+  END_TRANSITION
+  TRANSITION t_break FROM MakingPaper TO SheetBreak := NOT XS402_SheetAtReel AND NOT LineUpActive;
+  END_TRANSITION
+
+  TRANSITION t_stop4 FROM SheetBreak TO Stopped := Cmd_Stop OR MachineTrip;
+  END_TRANSITION
+  TRANSITION t_lineup4 FROM SheetBreak TO MakingPaper := LineUpActive;
+  END_TRANSITION
+  TRANSITION t_rethread FROM SheetBreak TO Threading := Cmd_Thread;
+  END_TRANSITION
+
+  ACTION Settle:
+    (* the stock needs about three of its own lags to reach the wire after the valve opens *)
+    IF Starting.X AND ABS(ST401_Speed - SpeedCmd) < 20.0 AND ABS(PT301_Dryer - PressSP) < 15.0 THEN
+        settleS := settleS + SeqDtS * INT_TO_REAL(Sim_Speed);
+    ELSE
+        settleS := 0.0;
+    END_IF;
+  END_ACTION
+
+  ACTION SetStopped:     SeqStep := STEP_STOPPED;      END_ACTION
+  ACTION SetStarting:    SeqStep := STEP_STARTING;     END_ACTION
+  ACTION SetThreading:   SeqStep := STEP_THREADING;    END_ACTION
+  ACTION SetMakingPaper: SeqStep := STEP_MAKING_PAPER; END_ACTION
+  ACTION SetSheetBreak:  SeqStep := STEP_SHEET_BREAK;  END_ACTION
+END_SFC
+END_PROGRAM
