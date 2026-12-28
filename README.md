@@ -44,8 +44,9 @@ covers the WIC-401 and MIC-401 gains and shows where the decoupler's `D21` and `
 
 ## Run it
 
-**With OIP** on this Mac. OIP 2026.12.13 crashes in the Windows VM, so use the Mac build of the version before it, in
-`/Users/brooksg44/PLC/oip-previous/apps/desktop/release/mac-arm64/`:
+**With OIP** on a Mac. OIP 2026.12.13 crashes in the Windows VM, so use a Mac build of the version before it: commit
+[`ef32eec`](https://github.com/Open-Industry-Project/Open-Industry-Project/tree/ef32eec1419438179186339dbce8854528c7a867) of the
+Open Industry Project. Its desktop build puts the app in `apps/desktop/release/mac-arm64/`. Then:
 
 1. Open the `oip` folder as a project in OIP. In *Simulation > PLC Controllers*, PLC1 should be the Modbus TCP server on
    port 5020. Press Play.
